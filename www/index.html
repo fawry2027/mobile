@@ -188,6 +188,9 @@ const Huawei={
     const body=form({UserName:u,PassWord:btoa(p),Language:"english","x.X_HW_Token":tok});
     const r=await http("POST",hb(ip)+"/login.cgi",{headers:{"Content-Type":"application/x-www-form-urlencoded","Cookie":"Cookie=body:Language:english:id=-1"},body});
     const sid=(r.setCookies||[]).some(c=>/sid=/i.test(c));
+    log("LOGIN-RESP: "+clip(r.text,700));
+    log("LOGIN-COOKIES: "+(r.setCookies||[]).map(c=>String(c).replace(/(sid=)[^:;]+/i,"$1***")).join(" | "));
+    S.hwIn=sid;
     if(!sid)throw new Error("الدخول مرفوض: اسم المستخدم أو الباسورد غلط (أو الموديل مختلف)");
     return true;
   },
@@ -197,15 +200,24 @@ const Huawei={
   async reboot(){throw new Error("calibrate")},
   setWifi:UNS,setAdminPass:UNS,
   async probe(ip){
-    const out=[];
-    for(const sch of["https","http"]){
-      try{const r=await http("GET",sch+"://"+ip+"/");out.push(`[${sch}] / → ${r.status} (${r.text.length}B)\n${clip(r.text,900)}`);
-        const src=[...r.text.matchAll(/src=["']([^"']+)["']/g)].map(m=>m[1]).slice(0,12);if(src.length)out.push("scripts: "+src.join(" , "))}catch(e){out.push(`[${sch}] / ✗ ${e.message}`)}
-    }
-    for(const [m,pth] of [["POST","/asp/GetRandCount.asp"],["GET","/login.asp"],["GET","/index.asp"],["GET","/api/system/deviceinfo"],["GET","/html/ssmp/common/getdevinfo.asp"]]){
-      try{const r=await http(m,hb(ip)+pth);out.push(`${m} ${pth} → ${r.status} (${r.text.length}B) ${clip(r.text,300)}`)}catch(e){out.push(`${m} ${pth} ✗ ${e.message}`)}
-    }
-    return out.join("\n\n");
+    if(S.probing)return "فحص شغال بالفعل، استنى لما يخلص.";S.probing=true;
+    const out=[];const sleep=t=>new Promise(r=>setTimeout(r,t));
+    try{
+      if(!S.hwIn){
+        const r=await http("GET",hb(ip)+"/login.asp");out.push("login.asp → "+r.status+" ("+r.text.length+"B)");
+        const m=r.text.match(/PassWord[^;]{0,200}/ig)||[];out.push("PassWord refs: "+m.slice(0,4).join(" || "));
+        const f=r.text.match(/function\s+(\w*[Ll]ogin\w*)\s*\(/g)||[];out.push("login fns: "+f.join(", "));
+        const sj=await http("GET",hb(ip)+"/resource/common/safelogin.js");out.push("safelogin.js ("+sj.text.length+"B):\n"+sj.text.slice(0,2500));
+        out.push("سجّل دخول الأول (زرار دخول) وبعدين ارجع اعمل فحص تاني.");
+        return out.join("\n\n");
+      }
+      const pages=["/index.asp","/html/ssmp/deviceinfo/deviceinfo.asp","/html/amp/wlandevinfo/wlandevinfo.asp","/html/bbsp/userdevinfo/userdevinfo.asp","/html/bbsp/common/GetLanUserDevInfo.asp","/html/bbsp/common/GetLanUserDhcpInfo.asp","/html/amp/wlanbasic/wlanbasic.asp","/html/ssmp/devmanage/devmanage.asp","/html/ssmp/accoutcfg/accountadmin.asp"];
+      for(const pth of pages){
+        try{const r=await http("GET",hb(ip)+pth,{headers:{Referer:hb(ip)+"/index.asp"}});out.push(`GET ${pth} → ${r.status} (${r.text.length}B)\n${clip(r.text,700)}`)}catch(e){out.push(`GET ${pth} ✗ ${e.message}`)}
+        await sleep(500);
+      }
+      return out.join("\n\n");
+    }finally{S.probing=false}
   }
 };
 
