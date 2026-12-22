@@ -14,6 +14,11 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - run: npm install
       - run: npx cap add android
+      - name: Add native router plugin
+        run: |
+          D=android/app/src/main/java/com/fawry/routercontrol
+          mkdir -p $D
+          cp native/*.java $D/
       - name: Allow cleartext HTTP to router
         run: |
           F=android/app/src/main/AndroidManifest.xml
