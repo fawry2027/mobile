@@ -125,20 +125,25 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 
 /* ---------- النقل: HTTP native عبر CapacitorHttp (يتخطى CORS) ---------- */
 const NATIVE=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
+const JAR={};
+function jarSet(ip,arr){(arr||[]).forEach(c=>{const kv=String(c).split(";")[0];const i=kv.indexOf("=");if(i>0){(JAR[ip]=JAR[ip]||{})[kv.slice(0,i).trim()]=kv.slice(i+1)}})}
+function jarGet(ip){const j=JAR[ip]||{};return Object.keys(j).map(k=>k+"="+j[k]).join("; ")}
 async function http(method,url,o={}){
   o=Object.assign({headers:{},body:null,timeout:8000},o);
   const safeBody=o.body?String(o.body).replace(/(pass(word)?=)[^&]*/ig,"$1***"):"";
-  log(`${method} ${url} ${safeBody}`);
-  let r;
-  if(NATIVE&&window.Capacitor.Plugins&&window.Capacitor.Plugins.CapacitorHttp){
-    const x=await window.Capacitor.Plugins.CapacitorHttp.request({url,method,headers:o.headers,data:o.body,connectTimeout:o.timeout,readTimeout:o.timeout,responseType:"text"});
-    r={status:x.status,headers:x.headers||{},text:typeof x.data==="string"?x.data:JSON.stringify(x.data)};
+  log(`${method} ${url} ${safeBody.slice(0,120)}`);
+  let r;const host=url.replace(/^https?:\/\//,"").split(/[\/:]/)[0];
+  if(NATIVE&&window.Capacitor.Plugins&&window.Capacitor.Plugins.RouterHttp){
+    const h=Object.assign({},o.headers);const ck=jarGet(host);if(ck&&!h.Cookie)h.Cookie=ck;
+    const x=await window.Capacitor.Plugins.RouterHttp.request({url,method,headers:h,body:o.body,timeout:o.timeout});
+    jarSet(host,x.setCookies);
+    r={status:x.status,headers:x.headers||{},text:x.text||"",setCookies:x.setCookies||[]};
   }else{
     const c=new AbortController();const t=setTimeout(()=>c.abort(),o.timeout);
     const x=await fetch(url,{method,headers:o.headers,body:o.body,signal:c.signal,credentials:"include"});clearTimeout(t);
-    const h={};x.headers.forEach((v,k)=>h[k]=v);r={status:x.status,headers:h,text:await x.text()};
+    const h={};x.headers.forEach((v,k)=>h[k]=v);r={status:x.status,headers:h,text:await x.text(),setCookies:[]};
   }
-  log(`← ${r.status} (${r.text.length}B) ${r.text.slice(0,160).replace(/\s+/g," ")}`);
+  log(`← ${r.status} (${r.text.length}B) cookies:${(r.setCookies||[]).length} ${r.text.slice(0,120).replace(/\s+/g," ")}`);
   return r;
 }
 const form=o=>Object.entries(o).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&");
@@ -171,26 +176,37 @@ const Demo={
   async probe(){return"وضع تجريبي - مفيش اتصال حقيقي."}
 };
 
-/* Huawei HG8145V5 / EG8145V5 (WE) — لوجين حقيقي من واجهة الويب المعروفة، باقي العمليات تتظبط بعد التشخيص */
+/* Huawei (HG8145V5 / DN8245V ...) — الراوتر بيحوّل لـ https، فبنتصل بـ https مباشرة */
+const hb=ip=>"https://"+ip;
+const clip=(t,n)=>String(t).replace(/\s+/g," ").slice(0,n);
 const Huawei={
   id:"huawei",
   async login(ip,u,p){
-    const r0=await http("POST",base(ip)+"/asp/GetRandCount.asp");
+    const r0=await http("POST",hb(ip)+"/asp/GetRandCount.asp");
     const tok=r0.text.replace(/^\uFEFF/,"").trim();
+    if(!tok||tok.length>64||/[<>]/.test(tok))throw new Error("الراوتر رد بشكل مختلف عن المتوقع (شوف تبويب تشخيص)");
     const body=form({UserName:u,PassWord:btoa(p),Language:"english","x.X_HW_Token":tok});
-    const r=await http("POST",base(ip)+"/login.cgi",{headers:{"Content-Type":"application/x-www-form-urlencoded","Cookie":"Cookie=body:Language:english:id=-1;path=/"},body});
-    const ck=(r.headers["set-cookie"]||r.headers["Set-Cookie"]||"");
-    S.cookie=String(ck).split(",").map(x=>x.split(";")[0]).join("; ");
-    const ok=r.status===200&&!/errloginpass|loginpage|Password/i.test(r.text.slice(0,600)||"")&&r.text.length>0;
-    if(!ok)throw new Error("بيانات الدخول غلط أو الموديل مختلف");
+    const r=await http("POST",hb(ip)+"/login.cgi",{headers:{"Content-Type":"application/x-www-form-urlencoded","Cookie":"Cookie=body:Language:english:id=-1"},body});
+    const sid=(r.setCookies||[]).some(c=>/sid=/i.test(c));
+    if(!sid)throw new Error("الدخول مرفوض: اسم المستخدم أو الباسورد غلط (أو الموديل مختلف)");
     return true;
   },
-  async info(){return{model:"Huawei HG8145V5",fw:"",uptime:"",ssid:""}},
+  async info(){return{model:"Huawei (متصل)",fw:"",uptime:"",ssid:""}},
   async devices(){throw new Error("calibrate")},
   setLimit:UNS,block:UNS,
   async reboot(){throw new Error("calibrate")},
   setWifi:UNS,setAdminPass:UNS,
-  async probe(ip){const out=[];for(const p of["/","/asp/GetRandCount.asp","/html/ssmp/common/getdevinfo.asp"]){try{const r=await http("GET",base(ip)+p);out.push(p+" → "+r.status)}catch(e){out.push(p+" ✗ "+e.message)}}return out.join("\n")}
+  async probe(ip){
+    const out=[];
+    for(const sch of["https","http"]){
+      try{const r=await http("GET",sch+"://"+ip+"/");out.push(`[${sch}] / → ${r.status} (${r.text.length}B)\n${clip(r.text,900)}`);
+        const src=[...r.text.matchAll(/src=["']([^"']+)["']/g)].map(m=>m[1]).slice(0,12);if(src.length)out.push("scripts: "+src.join(" , "))}catch(e){out.push(`[${sch}] / ✗ ${e.message}`)}
+    }
+    for(const [m,pth] of [["POST","/asp/GetRandCount.asp"],["GET","/login.asp"],["GET","/index.asp"],["GET","/api/system/deviceinfo"],["GET","/html/ssmp/common/getdevinfo.asp"]]){
+      try{const r=await http(m,hb(ip)+pth);out.push(`${m} ${pth} → ${r.status} (${r.text.length}B) ${clip(r.text,300)}`)}catch(e){out.push(`${m} ${pth} ✗ ${e.message}`)}
+    }
+    return out.join("\n\n");
+  }
 };
 
 /* ZTE ZXHN (H108N / H168N / H188A ..) */
