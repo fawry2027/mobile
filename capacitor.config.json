@@ -1,0 +1,7 @@
+{
+  "appId": "com.fawry.routercontrol",
+  "appName": "تحكم الراوتر",
+  "webDir": "www",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}
