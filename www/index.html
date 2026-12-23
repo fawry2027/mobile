@@ -177,6 +177,17 @@ const Demo={
 };
 
 /* Huawei (HG8145V5 / DN8245V ...) — الراوتر بيحوّل لـ https، فبنتصل بـ https مباشرة */
+function hwDecode(x){return String(x).replace(/\\x([0-9a-fA-F]{2})/g,(_,h)=>String.fromCharCode(parseInt(h,16)))}
+function hwParseDevs(t){
+  const out=[];const re=/new\s+USERDevice\s*\(([^)]*)\)/g;let m;
+  while((m=re.exec(t))){
+    const a=[...m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(x=>hwDecode(x[1]));
+    if(a.length<10)continue;
+    out.push({domain:a[0],ip:a[1],mac:a[2],port:a[3],devtype:a[5],status:a[6],name:a[9]||""});
+  }
+  return out;
+}
+function guessType(n){n=(n||"").toLowerCase();if(/iphone|android|galaxy|redmi|xiaomi|oppo|vivo|huawei|realme|phone|samsung-sm|infinix|tecno/.test(n))return"phone";if(/tv|roku|firestick/.test(n))return"tv";if(/pc|laptop|desktop|win|mac|dell|hp-|lenovo/.test(n))return"pc";return"unk"}
 const hb=ip=>"https://"+ip;
 const clip=(t,n)=>String(t).replace(/\s+/g," ").slice(0,n);
 const Huawei={
@@ -195,7 +206,16 @@ const Huawei={
     return true;
   },
   async info(){return{model:"Huawei (متصل)",fw:"",uptime:"",ssid:""}},
-  async devices(){throw new Error("calibrate")},
+  async devices(ip){
+    const r=await http("GET",hb(ip)+"/html/bbsp/common/GetLanUserDevInfo.asp",{headers:{Referer:hb(ip)+"/index.asp"}});
+    if(!/USERDevice/.test(r.text))throw new Error("الجلسة انتهت، سجّل دخول تاني");
+    const seen={};const list=[];
+    hwParseDevs(r.text).forEach(d=>{
+      if(!/online/i.test(d.status)||seen[d.mac])return;seen[d.mac]=1;
+      list.push({name:d.name||"جهاز غير معروف",ip:d.ip,mac:d.mac,type:guessType(d.name),wifi:d.port||"",limit:0,blocked:false});
+    });
+    return list;
+  },
   setLimit:UNS,block:UNS,
   async reboot(){throw new Error("calibrate")},
   setWifi:UNS,setAdminPass:UNS,
@@ -211,11 +231,18 @@ const Huawei={
         out.push("سجّل دخول الأول (زرار دخول) وبعدين ارجع اعمل فحص تاني.");
         return out.join("\n\n");
       }
-      const pages=["/index.asp","/html/ssmp/deviceinfo/deviceinfo.asp","/html/amp/wlandevinfo/wlandevinfo.asp","/html/bbsp/userdevinfo/userdevinfo.asp","/html/bbsp/common/GetLanUserDevInfo.asp","/html/bbsp/common/GetLanUserDhcpInfo.asp","/html/amp/wlanbasic/wlanbasic.asp","/html/ssmp/devmanage/devmanage.asp","/html/ssmp/accoutcfg/accountadmin.asp"];
-      for(const pth of pages){
-        try{const r=await http("GET",hb(ip)+pth,{headers:{Referer:hb(ip)+"/index.asp"}});out.push(`GET ${pth} → ${r.status} (${r.text.length}B)\n${clip(r.text,700)}`)}catch(e){out.push(`GET ${pth} ✗ ${e.message}`)}
-        await sleep(500);
-      }
+      const H={headers:{Referer:hb(ip)+"/index.asp"}};
+      const idx=await http("GET",hb(ip)+"/index.asp",H);
+      const links=[...new Set([...idx.text.matchAll(/["'(]((?:\/)?(?:html|frameaspdes)\/[A-Za-z0-9_\/\.\-]+\.(?:asp|cgi))/g)].map(m=>m[1]))];
+      out.push("PAGES("+links.length+"): "+links.join(" "));
+      await sleep(400);
+      const du=await http("GET",hb(ip)+"/html/bbsp/common/GetLanUserDevInfo.asp",H);
+      const nd=du.text.match(/new\s+USERDevice\s*\([^)]*\)/g)||[];
+      out.push("DEVICES("+nd.length+") sample:\n"+nd.slice(0,4).join("\n").slice(0,1800));
+      await sleep(400);
+      const di=await http("GET",hb(ip)+"/html/ssmp/deviceinfo/deviceinfo.asp",H);
+      const keys=di.text.match(/(ModelName|ProductClass|SoftwareVersion|UpTime|HardwareVersion|SerialNumber)[^;\n]{0,120}/gi)||[];
+      out.push("DEVINFO: "+keys.slice(0,12).join(" | "));
       return out.join("\n\n");
     }finally{S.probing=false}
   }
