@@ -157,11 +157,11 @@ const base=ip=>"http://"+ip;
 
 /* Demo */
 const demoDevs=[
-  {name:"iPhone-أحمد",ip:"192.168.1.101",mac:"A4:83:E7:11:22:33",type:"phone",wifi:"5G",limit:0,blocked:false},
-  {name:"Samsung-TV",ip:"192.168.1.102",mac:"F0:72:EA:44:55:66",type:"tv",wifi:"2.4G",limit:0,blocked:false},
-  {name:"Redmi-Note-11",ip:"192.168.1.103",mac:"64:09:80:AA:BB:CC",type:"phone",wifi:"5G",limit:2,blocked:false},
-  {name:"LAPTOP-HP",ip:"192.168.1.104",mac:"3C:52:82:12:34:56",type:"pc",wifi:"LAN",limit:0,blocked:false},
-  {name:"جهاز غير معروف",ip:"192.168.1.110",mac:"DC:A6:32:99:88:77",type:"unk",wifi:"2.4G",limit:0,blocked:true}
+  {kind:"iPhone — موبايل",name:"iPhone-أحمد",ip:"192.168.1.101",mac:"A4:83:E7:11:22:33",type:"phone",wifi:"5G",limit:0,blocked:false},
+  {kind:"تلفزيون / ريسيفر",name:"Samsung-TV",ip:"192.168.1.102",mac:"F0:72:EA:44:55:66",type:"tv",wifi:"2.4G",limit:0,blocked:false},
+  {kind:"Xiaomi — موبايل",name:"Redmi-Note-11",ip:"192.168.1.103",mac:"64:09:80:AA:BB:CC",type:"phone",wifi:"5G",limit:2,blocked:false},
+  {kind:"لابتوب / كمبيوتر",name:"LAPTOP-HP",ip:"192.168.1.104",mac:"3C:52:82:12:34:56",type:"pc",wifi:"LAN",limit:0,blocked:false},
+  {kind:"نوع غير معروف",name:"جهاز غير معروف",ip:"192.168.1.110",mac:"DC:A6:32:99:88:77",type:"unk",wifi:"2.4G",limit:0,blocked:true}
 ];
 const Demo={
   id:"demo",
@@ -187,7 +187,18 @@ function hwParseDevs(t){
   }
   return out;
 }
-function guessType(n){n=(n||"").toLowerCase();if(/iphone|android|galaxy|redmi|xiaomi|oppo|vivo|huawei|realme|phone|samsung-sm|infinix|tecno/.test(n))return"phone";if(/tv|roku|firestick/.test(n))return"tv";if(/pc|laptop|desktop|win|mac|dell|hp-|lenovo/.test(n))return"pc";return"unk"}
+const KINDS=[
+ [/iphone/i,"phone","iPhone — موبايل"],[/ipad/i,"phone","iPad — تابلت"],[/macbook|imac|mac-?mini/i,"pc","Mac — لابتوب/كمبيوتر"],
+ [/galaxy|sm-[a-z]\d|samsung.*(phone|sm)/i,"phone","Samsung — موبايل"],[/redmi|xiaomi|poco|mi-?\d|mi-?note/i,"phone","Xiaomi — موبايل"],
+ [/honor|huawei-?(p|y|nova|mate)|nova-?\d/i,"phone","Huawei/Honor — موبايل"],[/oppo|realme|vivo|infinix|tecno|itel|oneplus|pixel|moto|nokia/i,"phone","موبايل"],
+ [/android|phone/i,"phone","موبايل أندرويد"],
+ [/tv|bravia|roku|firestick|chromecast|tcl|hisense|android-?tv/i,"tv","تلفزيون / ريسيفر"],
+ [/playstation|ps[345]|xbox|nintendo|switch/i,"tv","جهاز ألعاب"],
+ [/desktop|laptop|pc|win|dell|hp-|lenovo|asus|acer|msi|thinkpad|vostro|inspiron|ideapad/i,"pc","لابتوب / كمبيوتر"],
+ [/printer|canon|epson|brother|hp-?(laser|desk)/i,"unk","طابعة"],[/cam|dvr|nvr|hikvision|dahua|ezviz|tuya|esp|smart|plug|bulb|alexa|echo/i,"unk","كاميرا / جهاز ذكي"]
+];
+function kindOf(n){n=n||"";for(const [re,t,l] of KINDS)if(re.test(n))return{type:t,label:l};return null}
+function guessType(n){const k=kindOf(n);return k?k.type:"unk"}
 const hb=ip=>"https://"+ip;
 const clip=(t,n)=>String(t).replace(/\s+/g," ").slice(0,n);
 const Huawei={
@@ -205,14 +216,17 @@ const Huawei={
     if(!sid)throw new Error("الدخول مرفوض: اسم المستخدم أو الباسورد غلط (أو الموديل مختلف)");
     return true;
   },
-  async info(){return{model:"Huawei (متصل)",fw:"",uptime:"",ssid:""}},
+  async info(){const m=MODELS.find(x=>x.k===(S.cfg&&S.cfg.k));return{model:m?m.n.replace(/^[^—]*—\s*/,""):"Huawei",fw:"",uptime:"",ssid:""}},
   async devices(ip){
     const r=await http("GET",hb(ip)+"/html/bbsp/common/GetLanUserDevInfo.asp",{headers:{Referer:hb(ip)+"/index.asp"}});
     if(!/USERDevice/.test(r.text))throw new Error("الجلسة انتهت، سجّل دخول تاني");
     const seen={};const list=[];
     hwParseDevs(r.text).forEach(d=>{
       if(!/online/i.test(d.status)||seen[d.mac])return;seen[d.mac]=1;
-      list.push({name:d.name||"جهاز غير معروف",ip:d.ip,mac:d.mac,type:guessType(d.name),wifi:d.port||"",limit:0,blocked:false});
+      const rnd=/^.[26aeAE]/.test(d.mac.replace(/[:\-]/g,""));
+      const nm=d.name||(rnd?"موبايل (MAC عشوائي)":"جهاز بدون اسم");
+      let w=d.port||"";const mm=/SSID(\d)/i.exec(w);if(mm)w=(+mm[1]>=5?"5G":"2.4G")+" ("+w+")";else if(/LAN/i.test(w))w="كابل "+w;
+      list.push({name:nm,ip:d.ip,mac:d.mac,type:d.name?guessType(d.name):(rnd?"phone":"unk"),kind:(kindOf(d.name)||{}).label||(d.devtype&&!/^(unknown|other|n\/a)?$/i.test(d.devtype)?d.devtype:(rnd?"غالباً موبايل (MAC عشوائي)":"نوع غير معروف")),wifi:w,limit:0,blocked:false,rnd});
     });
     return list;
   },
@@ -320,18 +334,22 @@ async function loadDevs(){
   const el=$("#devList");el.innerHTML='<div class="note">جاري التحميل…</div>';
   try{S.devs=await S.ad.devices(S.cfg.ip)}catch(e){
     el.innerHTML=`<div class="warnbox">${e.message==="calibrate"||e.message==="unsupported"?"عرض الأجهزة لسه محتاج معايرة على موديل الراوتر ده. افتح تبويب «تشخيص» واضغط «فحص الراوتر» وابعتلي السجل.":esc(e.message)}</div>`;return}
+  const NK=nicks();S.devs.forEach(d=>{if(NK[d.mac])d.name=NK[d.mac]});
   $("#dCount").textContent="("+S.devs.length+")";
-  el.innerHTML=S.devs.map((d,i)=>`<div class="dev"><div class="ic">${ICONS[d.type]||"📱"}</div><div style="flex:1"><div class="nm">${esc(d.name)}</div><div class="sub">${esc(d.ip)} • ${esc(d.mac)}</div><div class="tags"><span class="tag">${esc(d.wifi)}</span>${d.limit?`<span class="tag l">محدد ${d.limit} Mbps</span>`:""}${d.blocked?'<span class="tag b">محظور</span>':""}</div></div><button class="sec" data-i="${i}">⚙️</button></div>`).join("")||'<div class="note">مفيش أجهزة.</div>';
+  el.innerHTML=S.devs.map((d,i)=>`<div class="dev"><div class="ic">${ICONS[d.type]||"📱"}</div><div style="flex:1"><div class="nm">${esc(d.name)}</div><div class="sub">${esc(d.ip)} • ${esc(d.mac)}</div><div class="tags"><span class="tag" style="background:#10304f;color:#8fc4ff">${esc(d.kind||"")}</span><span class="tag">${esc(d.wifi)}</span>${d.limit?`<span class="tag l">محدد ${d.limit} Mbps</span>`:""}${d.blocked?'<span class="tag b">محظور</span>':""}</div></div><button class="sec" data-i="${i}">⚙️</button></div>`).join("")||'<div class="note">مفيش أجهزة.</div>';
   el.querySelectorAll("button[data-i]").forEach(b=>b.onclick=()=>devMenu(S.devs[b.dataset.i]));
 }
 $("#btnRef").onclick=loadDevs;
+function nicks(){try{return JSON.parse(localStorage.getItem('rc_nicks')||'{}')}catch(e){return{}}}
 function devMenu(d){
   $("#dlgBody").innerHTML=`<h3 style="margin-top:0">${esc(d.name)}</h3><div class="note" dir="ltr" style="text-align:right">${esc(d.ip)} • ${esc(d.mac)}</div>
+  <label>اسم الجهاز (يتحفظ على موبايلك)</label><div class="row"><input id="nick" value="${esc(d.name)}"><button class="sec" style="flex:0" id="mNick">حفظ</button></div>
   <label>تحديد السرعة (Mbps) — 0 = بدون حد</label><input id="lim" type="number" min="0" step="0.5" value="${d.limit||0}">
   <div class="row" style="margin-top:12px"><button id="mLim">تطبيق السرعة</button><button class="${d.blocked?"ok":"bad"}" id="mBlk">${d.blocked?"إلغاء الحظر":"حظر الجهاز"}</button></div>
   <button class="sec" style="width:100%;margin-top:8px" id="mX">إغلاق</button>`;
   $("#dlg").showModal();
   $("#mX").onclick=()=>$("#dlg").close();
+  $("#mNick").onclick=()=>{const n=nicks();const v=$("#nick").value.trim();if(v)n[d.mac]=v;else delete n[d.mac];try{localStorage.setItem("rc_nicks",JSON.stringify(n))}catch(e){}$("#dlg").close();toast("تم ✅");loadDevs()};
   const run=async f=>{try{await f();$("#dlg").close();toast("تم ✅");loadDevs()}catch(e){toast(e.message==="unsupported"||e.message==="calibrate"?"الميزة دي مش مدعومة لموديلك لسه":"فشل: "+e.message)}};
   $("#mLim").onclick=()=>run(()=>S.ad.setLimit(d,parseFloat($("#lim").value)||0));
   $("#mBlk").onclick=()=>run(()=>S.ad.block(d,!d.blocked));
