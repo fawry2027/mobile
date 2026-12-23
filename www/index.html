@@ -255,17 +255,31 @@ const Huawei={
         return out.join("\n\n");
       }
       const H={headers:{Referer:hb(ip)+"/index.asp"}};
+      const ctx=(t,re,n,w)=>{const o=[];let m;re.lastIndex=0;while((m=re.exec(t))&&o.length<n){o.push(clip(t.slice(Math.max(0,m.index-w),m.index+w),w*2))}return o};
       const idx=await http("GET",hb(ip)+"/index.asp",H);
-      const links=[...new Set([...idx.text.matchAll(/["'(]((?:\/)?(?:html|frameaspdes)\/[A-Za-z0-9_\/\.\-]+\.(?:asp|cgi))/g)].map(m=>m[1]))];
-      out.push("PAGES("+links.length+"): "+links.join(" "));
+      const scripts=[...new Set([...idx.text.matchAll(/src=["']([^"']+\.js[^"']*)["']/g)].map(m=>m[1].split("?")[0]))].filter(x=>!/jquery|ssmpdes|lang/i.test(x)).slice(0,8);
+      out.push("INDEX scripts: "+scripts.join(" "));
+      out.push("INDEX keywords:\n"+ctx(idx.text,/reboot|restart|reset|qos|ratelimit|bandwidth|speedlimit|limitrate/ig,14,90).join("\n"));
       await sleep(400);
-      const du=await http("GET",hb(ip)+"/html/bbsp/common/GetLanUserDevInfo.asp",H);
-      const nd=du.text.match(/new\s+USERDevice\s*\([^)]*\)/g)||[];
-      out.push("DEVICES("+nd.length+") sample:\n"+nd.slice(0,4).join("\n").slice(0,1800));
-      await sleep(400);
-      const di=await http("GET",hb(ip)+"/html/ssmp/deviceinfo/deviceinfo.asp",H);
-      const keys=di.text.match(/(ModelName|ProductClass|SoftwareVersion|UpTime|HardwareVersion|SerialNumber)[^;\n]{0,120}/gi)||[];
-      out.push("DEVINFO: "+keys.slice(0,12).join(" | "));
+      for(const sc of scripts){
+        try{const r=await http("GET",hb(ip)+(sc.startsWith("/")?"":"/")+sc,H);
+          const asps=[...new Set([...r.text.matchAll(/[A-Za-z0-9_\/\.\-]+\.asp/g)].map(m=>m[0]))].filter(x=>/html\//.test(x));
+          out.push("JS "+sc+" ("+r.text.length+"B) asp: "+asps.slice(0,60).join(" "));
+          const kw=ctx(r.text,/reboot|restart|resetboard|qos|ratelimit|speedlimit/ig,6,80);if(kw.length)out.push("  kw: "+kw.join(" || "));
+        }catch(e){out.push("JS "+sc+" ✗ "+e.message)}
+        await sleep(400);
+      }
+      const targets=["/html/amp/wlanbasic/WlanBasic.asp","/html/ssmp/accoutcfg/account.asp","/html/ssmp/accoutcfg/accountadmin.asp","/html/ssmp/common/GetRandToken.asp","/html/ssmp/common/getWifiRadioStatus.asp"];
+      for(const pth of targets){
+        try{const r=await http("GET",hb(ip)+pth,H);const t=r.text;
+          out.push(`== ${pth} → ${r.status} (${t.length}B)`);
+          if(t.length<400)out.push("BODY: "+clip(t,300));
+          out.push("cgi: "+ctx(t,/[A-Za-z0-9_\/\.]*set\.cgi[^"'\s]{0,140}/ig,6,10).join(" | "));
+          out.push("IGD: "+[...new Set(t.match(/InternetGatewayDevice\.[A-Za-z0-9_\.\{\}]+/g)||[])].slice(0,40).join(" "));
+          out.push("inputs: "+[...new Set([...t.matchAll(/(?:name|id)=["']([A-Za-z0-9_\.]+)["']/g)].map(m=>m[1]))].slice(0,45).join(" "));
+        }catch(e){out.push(pth+" ✗ "+e.message)}
+        await sleep(400);
+      }
       return out.join("\n\n");
     }finally{S.probing=false}
   }
