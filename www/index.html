@@ -198,6 +198,13 @@ const KINDS=[
  [/printer|canon|epson|brother|hp-?(laser|desk)/i,"unk","طابعة"],[/cam|dvr|nvr|hikvision|dahua|ezviz|tuya|esp|smart|plug|bulb|alexa|echo/i,"unk","كاميرا / جهاز ذكي"]
 ];
 function kindOf(n){n=n||"";for(const [re,t,l] of KINDS)if(re.test(n))return{type:t,label:l};return null}
+function dhcpKind(v){v=String(v||"");let m;
+  if((m=/android-dhcp-(\d+)/i.exec(v)))return"موبايل/تابلت أندرويد "+m[1];
+  if(/^android/i.test(v))return"أندرويد";
+  if(/MSFT/i.test(v))return"كمبيوتر ويندوز";
+  if(/availink|dvb|stb|mstar|amlogic|hisilicon|realtek-stb/i.test(v))return"ريسيفر / TV Box ("+v+")";
+  if(/^(unknown|other|n\/a)?$/i.test(v))return"";
+  return v}
 function guessType(n){const k=kindOf(n);return k?k.type:"unk"}
 const hb=ip=>"https://"+ip;
 const clip=(t,n)=>String(t).replace(/\s+/g," ").slice(0,n);
@@ -221,12 +228,14 @@ const Huawei={
     const r=await http("GET",hb(ip)+"/html/bbsp/common/GetLanUserDevInfo.asp",{headers:{Referer:hb(ip)+"/index.asp"}});
     if(!/USERDevice/.test(r.text))throw new Error("الجلسة انتهت، سجّل دخول تاني");
     const seen={};const list=[];
-    hwParseDevs(r.text).forEach(d=>{
-      if(!/online/i.test(d.status)||seen[d.mac])return;seen[d.mac]=1;
+    const all=hwParseDevs(r.text);
+    log("DEVS total="+all.length+" :: "+all.slice(0,14).map(d=>[d.ip,d.status,d.port,d.devtype,d.name].join("|")).join("  ;  "));
+    all.forEach(d=>{
+      if(!/online/i.test(d.status)||seen[d.mac]||seen[d.ip])return;seen[d.ip]=1;seen[d.mac]=1;
       const rnd=/^.[26aeAE]/.test(d.mac.replace(/[:\-]/g,""));
       const nm=d.name||(rnd?"موبايل (MAC عشوائي)":"جهاز بدون اسم");
       let w=d.port||"";const mm=/SSID(\d)/i.exec(w);if(mm)w=(+mm[1]>=5?"5G":"2.4G")+" ("+w+")";else if(/LAN/i.test(w))w="كابل "+w;
-      list.push({name:nm,ip:d.ip,mac:d.mac,type:d.name?guessType(d.name):(rnd?"phone":"unk"),kind:(kindOf(d.name)||{}).label||(d.devtype&&!/^(unknown|other|n\/a)?$/i.test(d.devtype)?d.devtype:(rnd?"غالباً موبايل (MAC عشوائي)":"نوع غير معروف")),wifi:w,limit:0,blocked:false,rnd});
+      list.push({name:nm,ip:d.ip,mac:d.mac,type:d.name&&guessType(d.name)!=="unk"?guessType(d.name):(/android/i.test(d.devtype)||rnd?"phone":(/availink|stb|dvb/i.test(d.devtype)?"tv":"unk")),kind:(kindOf(d.name)||{}).label||dhcpKind(d.devtype)||(rnd?"غالباً موبايل (MAC عشوائي)":"نوع غير معروف"),wifi:w,limit:0,blocked:false,rnd});
     });
     return list;
   },
@@ -358,7 +367,7 @@ $("#btnReboot").onclick=async()=>{if(!confirm("متأكد من إعادة تشغ
 $("#btnWifi").onclick=async()=>{const s=$("#wSsid").value.trim(),p=$("#wPass").value;if(p&&p.length<8)return toast("الباسورد لازم 8 حروف على الأقل");try{await S.ad.setWifi(s,p);toast("تم الحفظ ✅");refreshHome()}catch(e){toast(e.message==="unsupported"||e.message==="calibrate"?"الميزة دي مش مدعومة لموديلك لسه":"فشل: "+e.message)}};
 $("#btnAdmin").onclick=async()=>{const p=$("#aPass").value;if(p.length<8)return toast("8 حروف على الأقل");try{await S.ad.setAdminPass(p);toast("تم ✅")}catch(e){toast(e.message==="unsupported"||e.message==="calibrate"?"الميزة دي مش مدعومة لموديلك لسه":"فشل: "+e.message)}};
 $("#btnCopy").onclick=async()=>{try{await navigator.clipboard.writeText(LOG.join("\n"));toast("اتنسخ")}catch(e){toast("حدد النص وانسخه يدوي")}};
-$("#btnProbe").onclick=async()=>{try{const r=await S.ad.probe(S.cfg.ip);log("PROBE:\n"+r)}catch(e){log("probe error "+e.message)}};
+$("#btnProbe").onclick=async()=>{const b=$("#btnProbe");b.disabled=true;toast("جاري الفحص… استنى لحد رسالة «انتهى»");try{const r=await S.ad.probe(S.cfg.ip);log("PROBE:\n"+r);log("=== PROBE-DONE ===");toast("انتهى الفحص ✅ اضغط نسخ")}catch(e){log("probe error "+e.message)}b.disabled=false};
 log(NATIVE?"native HTTP":"web mode (CORS قد يمنع الاتصال الحقيقي)");
 </script>
 </body>
